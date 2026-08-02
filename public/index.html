@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>QuizBlitz</title>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0f1117;
+      --surface:   #1a1d27;
+      --surface2:  #22263a;
+      --border:    #2e3350;
+      --text:      #e8eaf0;
+      --muted:     #7b82a0;
+      --accent:    #7c6ff7;
+      --accent2:   #a78bfa;
+      --green:     #4ade80;
+      --red:       #f87171;
+      --yellow:    #fbbf24;
+
+      /* answer button colours — soft, not eye-burning */
+      --a0: #3b5bdb;
+      --a1: #c2410c;
+      --a2: #166534;
+      --a3: #7e22ce;
+      --a0h: #4c6ef5;
+      --a1h: #ea580c;
+      --a2h: #16a34a;
+      --a3h: #9333ea;
+    }
+
+    body {
+      font-family: 'Space Grotesk', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* ── SCREENS ── */
+    .screen { display: none; width: 100%; max-width: 480px; padding: 24px; }
+    .screen.active { display: flex; flex-direction: column; gap: 20px; }
+    .screen.wide { max-width: 720px; }
+
+    /* ── CARD ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+    }
+
+    /* ── LOGO ── */
+    .logo {
+      font-family: 'Space Mono', monospace;
+      font-size: 2rem;
+      font-weight: 700;
+      text-align: center;
+      letter-spacing: -1px;
+    }
+    .logo span { color: var(--accent2); }
+
+    .tagline { color: var(--muted); text-align: center; font-size: 0.9rem; }
+
+    /* ── INPUTS ── */
+    label { font-size: 0.8rem; font-weight: 600; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; margin-bottom: 6px; display: block; }
+
+    input {
+      width: 100%;
+      background: var(--surface2);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1rem;
+      padding: 12px 14px;
+      outline: none;
+      transition: border-color .2s;
+    }
+    input:focus { border-color: var(--accent); }
+    input::placeholder { color: var(--muted); }
+
+    /* ── BUTTONS ── */
+    .btn {
+      width: 100%;
+      padding: 13px;
+      border: none;
+      border-radius: 10px;
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s, transform .1s;
+    }
+    .btn:active { transform: scale(.98); }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent2); }
+    .btn-ghost { background: var(--surface2); color: var(--text); border: 1.5px solid var(--border); }
+    .btn-ghost:hover:not(:disabled) { border-color: var(--accent); }
+    .btn-danger { background: #7f1d1d; color: #fca5a5; }
+    .btn-success { background: #14532d; color: var(--green); }
+
+    /* ── DIVIDER ── */
+    .divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.8rem; }
+    .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+    /* ── TOAST ── */
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(80px);
+      background: var(--surface2); border: 1px solid var(--border);
+      color: var(--text); padding: 12px 20px; border-radius: 10px;
+      font-size: .9rem; font-weight: 500; z-index: 999;
+      transition: transform .3s ease;
+      white-space: nowrap;
+    }
+    #toast.show { transform: translateX(-50%) translateY(0); }
+    #toast.error { border-color: var(--red); color: var(--red); }
+    #toast.success { border-color: var(--green); color: var(--green); }
+
+    /* ── LOBBY ── */
+    .quiz-code-display {
+      font-family: 'Space Mono', monospace;
+      font-size: 2.8rem;
+      font-weight: 700;
+      color: var(--accent2);
+      text-align: center;
+      letter-spacing: 8px;
+    }
+    .player-grid {
+      display: flex; flex-wrap: wrap; gap: 8px;
+      min-height: 60px;
+    }
+    .player-chip {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 20px; padding: 6px 14px;
+      font-size: 0.85rem; font-weight: 500;
+      animation: popIn .2s ease;
+    }
+    @keyframes popIn { from { transform: scale(0.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+    /* ── QUESTION SCREEN ── */
+    .progress-bar-wrap { height: 4px; background: var(--surface2); border-radius: 4px; overflow: hidden; }
+    .progress-bar { height: 100%; background: var(--accent); border-radius: 4px; transition: width .1s linear; }
+
+    .q-meta { display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; color: var(--muted); }
+
+    .question-text {
+      font-size: 1.25rem; font-weight: 600; line-height: 1.5;
+      text-align: center; padding: 8px 0;
+    }
+
+    .timer-ring-wrap { display: flex; justify-content: center; }
+    .timer-ring { position: relative; width: 64px; height: 64px; }
+    .timer-ring svg { transform: rotate(-90deg); }
+    .timer-ring circle { fill: none; stroke-width: 5; }
+    .timer-ring .bg  { stroke: var(--surface2); }
+    .timer-ring .fg  { stroke: var(--accent2); stroke-linecap: round; transition: stroke-dashoffset .9s linear, stroke .5s; }
+    .timer-num {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-family: 'Space Mono', monospace; font-size: 1.1rem; font-weight: 700;
+    }
+
+    .answers-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .ans-btn {
+      padding: 18px 12px; border: none; border-radius: 12px;
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.95rem; font-weight: 600;
+      color: #fff; cursor: pointer; text-align: left;
+      transition: transform .1s, opacity .15s, filter .2s;
+      display: flex; align-items: center; gap: 10px;
+      min-height: 72px;
+    }
+    .ans-btn:active { transform: scale(.97); }
+    .ans-btn:disabled { cursor: not-allowed; }
+    .ans-btn .shape { width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 1rem; background: rgba(255,255,255,.15); }
+    .ans-btn:nth-child(1) { background: var(--a0); } .ans-btn:nth-child(1):hover:not(:disabled) { background: var(--a0h); }
+    .ans-btn:nth-child(2) { background: var(--a1); } .ans-btn:nth-child(2):hover:not(:disabled) { background: var(--a1h); }
+    .ans-btn:nth-child(3) { background: var(--a2); } .ans-btn:nth-child(3):hover:not(:disabled) { background: var(--a2h); }
+    .ans-btn:nth-child(4) { background: var(--a3); } .ans-btn:nth-child(4):hover:not(:disabled) { background: var(--a3h); }
+
+    .ans-btn.correct { outline: 3px solid var(--green); }
+    .ans-btn.wrong   { opacity: .4; }
+    .ans-btn.dim     { opacity: .35; filter: grayscale(.4); }
+
+    /* ── WAITING (player answered) ── */
+    .waiting-anim {
+      text-align: center; padding: 20px 0;
+      font-size: 1.1rem; color: var(--muted);
+    }
+    .dots span { animation: blink 1.2s infinite; display: inline-block; }
+    .dots span:nth-child(2) { animation-delay: .2s; }
+    .dots span:nth-child(3) { animation-delay: .4s; }
+    @keyframes blink { 0%,80%,100%{opacity:.2} 40%{opacity:1} }
+
+    /* ── RESULT FEEDBACK ── */
+    .result-feedback {
+      text-align: center; padding: 16px;
+      border-radius: 12px; font-size: 1.1rem; font-weight: 600;
+    }
+    .result-feedback.correct { background: #14532d; color: var(--green); }
+    .result-feedback.wrong   { background: #7f1d1d; color: var(--red); }
+
+    /* ── LEADERBOARD ── */
+    .lb-row {
+      display: flex; align-items: center; gap: 12px;
+      padding: 12px 16px; border-radius: 10px;
+      background: var(--surface2); border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    .lb-rank { font-family: 'Space Mono', monospace; font-size: 1rem; font-weight: 700; width: 28px; color: var(--muted); }
+    .lb-rank.gold   { color: #fbbf24; }
+    .lb-rank.silver { color: #94a3b8; }
+    .lb-rank.bronze { color: #b45309; }
+    .lb-name { flex: 1; font-weight: 600; }
+    .lb-score { font-family: 'Space Mono', monospace; font-size: .9rem; color: var(--accent2); }
+
+    /* ── HOST DASHBOARD ── */
+    .quiz-item {
+      display: flex; align-items: center; gap: 12px;
+      padding: 14px 16px; border-radius: 10px;
+      background: var(--surface2); border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    .quiz-item-info { flex: 1; }
+    .quiz-item-title { font-weight: 600; }
+    .quiz-item-meta { font-size: .8rem; color: var(--muted); margin-top: 2px; }
+    .quiz-item-code { font-family: 'Space Mono', monospace; font-size: .85rem; color: var(--accent2); background: var(--surface); padding: 3px 8px; border-radius: 6px; }
+    .quiz-item-actions { display: flex; gap: 8px; }
+    .btn-sm { padding: 6px 14px; font-size: .8rem; border: none; border-radius: 7px; font-family: 'Space Grotesk', sans-serif; font-weight: 600; cursor: pointer; }
+    .btn-sm-primary { background: var(--accent); color: #fff; }
+    .btn-sm-danger  { background: #7f1d1d; color: #fca5a5; }
+
+    .empty-state { text-align: center; color: var(--muted); padding: 32px 0; font-size: .95rem; }
+
+    /* ── FINAL PODIUM ── */
+    .podium { display: flex; align-items: flex-end; justify-content: center; gap: 12px; padding: 20px 0; }
+    .podium-place { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .podium-block { width: 80px; border-radius: 10px 10px 0 0; display: flex; align-items: center; justify-content: center; font-family: 'Space Mono', monospace; font-size: 1.2rem; font-weight: 700; }
+    .p1 .podium-block { height: 100px; background: #92400e; color: #fbbf24; }
+    .p2 .podium-block { height: 70px;  background: #374151; color: #94a3b8; }
+    .p3 .podium-block { height: 50px;  background: #451a03; color: #b45309; }
+    .podium-name { font-size: .8rem; font-weight: 600; text-align: center; max-width: 80px; word-break: break-word; }
+    .podium-score { font-size: .75rem; color: var(--muted); font-family: 'Space Mono', monospace; }
+
+    /* ── NAV ── */
+    .nav-back { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; cursor: pointer; width: fit-content; }
+    .nav-back:hover { color: var(--text); }
+
+    .section-title { font-size: 1.1rem; font-weight: 700; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+
+    @media (max-width: 520px) {
+      .answers-grid { grid-template-columns: 1fr; }
+      .quiz-code-display { font-size: 2rem; letter-spacing: 4px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 1 — HOME
+════════════════════════════════════════════ -->
+<div id="screen-home" class="screen active">
+  <div style="text-align:center">
+    <div class="logo">Quiz<span>Blitz</span></div>
+    <p class="tagline" style="margin-top:6px">Live multiplayer quizzes, zero lag</p>
+  </div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:16px">
+    <div class="field">
+      <label>Your name</label>
+      <input id="join-name" placeholder="e.g. Vidushi" maxlength="20"/>
+    </div>
+    <div class="field">
+      <label>Game code</label>
+      <input id="join-code" placeholder="e.g. AB12CD" maxlength="6" style="text-transform:uppercase;letter-spacing:4px;font-family:'Space Mono',monospace;font-size:1.1rem"/>
+    </div>
+    <button class="btn btn-primary" onclick="joinGame()">Join Game</button>
+
+    <div class="divider">or</div>
+
+    <button class="btn btn-ghost" onclick="showScreen('screen-auth')">Host a Quiz →</button>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 2 — AUTH (host login/register)
+════════════════════════════════════════════ -->
+<div id="screen-auth" class="screen">
+  <div class="nav-back" onclick="showScreen('screen-home')">← Back</div>
+
+  <div class="logo" style="text-align:center">Quiz<span style="color:var(--accent2)">Blitz</span></div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:16px" id="auth-login-card">
+    <div class="section-title">Host login</div>
+    <div class="field"><label>Email</label><input id="auth-email" type="email" placeholder="you@example.com"/></div>
+    <div class="field"><label>Password</label><input id="auth-password" type="password" placeholder="••••••"/></div>
+    <button class="btn btn-primary" onclick="authLogin()">Log in</button>
+    <button class="btn btn-ghost" onclick="toggleAuthMode()">No account? Register</button>
+  </div>
+
+  <div class="card" style="display:none;flex-direction:column;gap:16px" id="auth-register-card">
+    <div class="section-title">Create host account</div>
+    <div class="field"><label>Name</label><input id="reg-name" placeholder="Your name"/></div>
+    <div class="field"><label>Email</label><input id="reg-email" type="email" placeholder="you@example.com"/></div>
+    <div class="field"><label>Password</label><input id="reg-password" type="password" placeholder="••••••"/></div>
+    <button class="btn btn-primary" onclick="authRegister()">Register</button>
+    <button class="btn btn-ghost" onclick="toggleAuthMode()">Have an account? Log in</button>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 3 — HOST DASHBOARD
+════════════════════════════════════════════ -->
+<div id="screen-dashboard" class="screen wide">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <div>
+      <div class="logo" style="font-size:1.4rem">Quiz<span style="color:var(--accent2)">Blitz</span></div>
+      <div id="dash-welcome" style="color:var(--muted);font-size:.85rem;margin-top:2px"></div>
+    </div>
+    <button class="btn btn-ghost" style="width:auto;padding:8px 16px;font-size:.85rem" onclick="logout()">Log out</button>
+  </div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:16px">
+    <div class="section-title">Create new quiz</div>
+    <div class="field"><label>Quiz title</label><input id="new-quiz-title" placeholder="e.g. Science Trivia"/></div>
+    <div id="questions-builder" style="display:flex;flex-direction:column;gap:12px"></div>
+    <button class="btn btn-ghost" onclick="addQuestion()" style="border-style:dashed">+ Add question</button>
+    <button class="btn btn-primary" onclick="createQuiz()">Create Quiz</button>
+  </div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:12px">
+    <div class="section-title">My quizzes</div>
+    <div id="my-quizzes-list"><div class="empty-state">Loading...</div></div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 4 — HOST LOBBY
+════════════════════════════════════════════ -->
+<div id="screen-host-lobby" class="screen wide">
+  <div class="card" style="display:flex;flex-direction:column;gap:16px;text-align:center">
+    <div style="color:var(--muted);font-size:.85rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase">Game code</div>
+    <div class="quiz-code-display" id="lobby-code"></div>
+    <div style="color:var(--muted);font-size:.85rem">Share this code — players join at <strong style="color:var(--text)">quizblitz.app</strong></div>
+  </div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div class="section-title">Players joined</div>
+      <div id="lobby-count" style="color:var(--muted);font-size:.85rem">0 players</div>
+    </div>
+    <div class="player-grid" id="lobby-players">
+      <div style="color:var(--muted);font-size:.85rem">Waiting for players...</div>
+    </div>
+  </div>
+
+  <button class="btn btn-success" id="start-btn" onclick="startQuiz()" disabled>Start Quiz →</button>
+  <button class="btn btn-ghost" onclick="showScreen('screen-dashboard')">← Back to dashboard</button>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 5 — PLAYER LOBBY
+════════════════════════════════════════════ -->
+<div id="screen-player-lobby" class="screen">
+  <div class="card" style="display:flex;flex-direction:column;gap:16px;text-align:center">
+    <div class="logo">Quiz<span style="color:var(--accent2)">Blitz</span></div>
+    <div style="color:var(--muted);font-size:.85rem">You're in! Waiting for host to start</div>
+    <div style="font-size:1.5rem;font-weight:700" id="player-lobby-name"></div>
+    <div class="waiting-anim">
+      Waiting<span class="dots"><span>.</span><span>.</span><span>.</span></span>
+    </div>
+    <div style="color:var(--muted);font-size:.8rem">Game code: <span id="player-lobby-code" style="font-family:'Space Mono',monospace;color:var(--accent2)"></span></div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 6 — QUESTION (shared host+player)
+════════════════════════════════════════════ -->
+<div id="screen-question" class="screen wide">
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <div class="q-meta">
+      <span id="q-counter">Question 1 of 5</span>
+      <span id="q-score" style="color:var(--accent2);font-family:'Space Mono',monospace"></span>
+    </div>
+    <div class="progress-bar-wrap"><div class="progress-bar" id="q-progress" style="width:100%"></div></div>
+  </div>
+
+  <div class="timer-ring-wrap">
+    <div class="timer-ring">
+      <svg width="64" height="64" viewBox="0 0 64 64">
+        <circle class="bg" cx="32" cy="32" r="27"/>
+        <circle class="fg" id="timer-circle" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="0"/>
+      </svg>
+      <div class="timer-num" id="timer-num">20</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="question-text" id="question-text">Question goes here</div>
+  </div>
+
+  <!-- Host view: just sees the question, no answer buttons -->
+  <div id="host-question-view" style="display:none">
+    <div class="card" style="text-align:center;color:var(--muted)">
+      Watching players answer<span class="dots"><span>.</span><span>.</span><span>.</span></span>
+    </div>
+  </div>
+
+  <!-- Player view: answer buttons -->
+  <div id="player-question-view">
+    <div class="answers-grid" id="answers-grid"></div>
+    <div id="player-waiting" style="display:none" class="waiting-anim">
+      Answer locked in<span class="dots"><span>.</span><span>.</span><span>.</span></span>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 7 — REVEAL
+════════════════════════════════════════════ -->
+<div id="screen-reveal" class="screen wide">
+  <div id="reveal-feedback" class="result-feedback"></div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:12px">
+    <div class="section-title">Leaderboard</div>
+    <div id="reveal-leaderboard"></div>
+  </div>
+
+  <!-- Host only -->
+  <button class="btn btn-primary" id="next-btn" style="display:none" onclick="nextQuestion()">Next Question →</button>
+</div>
+
+<!-- ════════════════════════════════════════════
+     SCREEN 8 — GAME OVER
+════════════════════════════════════════════ -->
+<div id="screen-gameover" class="screen wide">
+  <div style="text-align:center">
+    <div class="logo">Game Over!</div>
+    <div style="color:var(--muted);margin-top:4px;font-size:.9rem">Final standings</div>
+  </div>
+
+  <div id="podium-wrap" class="podium"></div>
+
+  <div class="card" style="display:flex;flex-direction:column;gap:8px">
+    <div class="section-title">Full leaderboard</div>
+    <div id="final-leaderboard"></div>
+  </div>
+
+  <button class="btn btn-primary" onclick="showScreen('screen-home');location.reload()">Play Again</button>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script>
+// ══════════════════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════════════════
+let socket, token, currentUser, isHost = false;
+let currentQuizCode = '', myScore = 0, myName = '';
+let timerInterval, timerLeft = 0, timerTotal = 0;
+let questionAnswered = false;
+
+// ══════════════════════════════════════════════════════
+//  UTILS
+// ══════════════════════════════════════════════════════
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+function toast(msg, type = '') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = type ? `show ${type}` : 'show';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 3000);
+}
+
+function initSocket() {
+  if (socket) return;
+  socket = io();
+  socket.on('connect', () => console.log('Socket connected'));
+
+  // ── HOST EVENTS ──
+  socket.on('host:created',      onHostCreated);
+  socket.on('host:playerJoined', onPlayerJoined);
+  socket.on('host:playerLeft',   onPlayerLeft);
+
+  // ── GAME EVENTS ──
+  socket.on('player:joined',    onPlayerJoinedAck);
+  socket.on('player:answerAck', onAnswerAck);
+  socket.on('game:question',    onQuestion);
+  socket.on('game:reveal',      onReveal);
+  socket.on('game:end',         onGameEnd);
+
+  socket.on('error', msg => {
+  // ✅ ignore 'Room not found' if we're already in the lobby
+  const activeScreen = document.querySelector('.screen.active').id;
+  if (activeScreen === 'screen-player-lobby') return;
+  toast(msg, 'error');
+  });
+}
+
+// ══════════════════════════════════════════════════════
+//  HOME — JOIN GAME
+// ══════════════════════════════════════════════════════
+function joinGame() {
+  const name = document.getElementById('join-name').value.trim();
+  const code = document.getElementById('join-code').value.trim().toUpperCase();
+  if (!name) return toast('Enter your name', 'error');
+  if (code.length !== 6) return toast('Enter a valid 6-character code', 'error');
+
+  myName = name;
+  myScore = 0;
+  isHost = false;
+  currentQuizCode = code;
+
+  initSocket();
+
+  // ✅ Wait for socket to be ready before emitting
+  if (socket.connected) {
+    socket.emit('player:join', { quizCode: code, playerName: name });
+  } else {
+    socket.on('connect', () => {
+      socket.emit('player:join', { quizCode: code, playerName: name });
+    });
+  }
+}
+
+function onPlayerJoinedAck({ playerName, quizCode }) {
+  document.getElementById('player-lobby-name').textContent = playerName;
+  document.getElementById('player-lobby-code').textContent = quizCode;
+  showScreen('screen-player-lobby');
+}
+
+// ══════════════════════════════════════════════════════
+//  AUTH
+// ══════════════════════════════════════════════════════
+function toggleAuthMode() {
+  const login = document.getElementById('auth-login-card');
+  const reg   = document.getElementById('auth-register-card');
+  const loginHidden = login.style.display === 'none';
+  login.style.display = loginHidden ? 'flex' : 'none';
+  reg.style.display   = loginHidden ? 'none' : 'flex';
+}
+
+async function authLogin() {
+  const email    = document.getElementById('auth-email').value.trim();
+  const password = document.getElementById('auth-password').value;
+  if (!email || !password) return toast('Fill in all fields', 'error');
+
+  const res  = await fetch('/api/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({email,password}) });
+  const data = await res.json();
+  if (!res.ok) return toast(data.message, 'error');
+
+  token = data.token;
+  currentUser = data.user;
+  toast('Welcome back, ' + data.user.name + '!', 'success');
+  loadDashboard();
+}
+
+async function authRegister() {
+  const name     = document.getElementById('reg-name').value.trim();
+  const email    = document.getElementById('reg-email').value.trim();
+  const password = document.getElementById('reg-password').value;
+  if (!name || !email || !password) return toast('Fill in all fields', 'error');
+
+  const res  = await fetch('/api/auth/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name,email,password}) });
+  const data = await res.json();
+  if (!res.ok) return toast(data.message, 'error');
+
+  token = data.token;
+  currentUser = data.user;
+  toast('Account created!', 'success');
+  loadDashboard();
+}
+
+function logout() {
+  token = null; currentUser = null;
+  showScreen('screen-home');
+}
+
+// ══════════════════════════════════════════════════════
+//  DASHBOARD
+// ══════════════════════════════════════════════════════
+async function loadDashboard() {
+  document.getElementById('dash-welcome').textContent = 'Hi, ' + currentUser.name;
+  showScreen('screen-dashboard');
+  addQuestion(); // start with one empty question
+  await loadMyQuizzes();
+}
+
+async function loadMyQuizzes() {
+  const res  = await fetch('/api/quiz/my', { headers: { Authorization: 'Bearer ' + token } });
+  const data = await res.json();
+  const el   = document.getElementById('my-quizzes-list');
+
+  if (!data.length) { el.innerHTML = '<div class="empty-state">No quizzes yet — create one above!</div>'; return; }
+
+  el.innerHTML = data.map(q => `
+    <div class="quiz-item">
+      <div class="quiz-item-info">
+        <div class="quiz-item-title">${q.title}</div>
+        <div class="quiz-item-meta">${q.questions.length} questions</div>
+      </div>
+      <div class="quiz-item-code">${q.code}</div>
+      <div class="quiz-item-actions">
+        <button class="btn-sm btn-sm-primary" onclick="hostQuiz('${q.code}')">Host</button>
+        <button class="btn-sm btn-sm-danger"  onclick="deleteQuiz('${q._id}')">Del</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+// Question builder
+let qCount = 0;
+function addQuestion() {
+  qCount++;
+  const id = 'q-' + qCount;
+  const wrap = document.getElementById('questions-builder');
+  const div = document.createElement('div');
+  div.id = id;
+  div.className = 'card';
+  div.style.cssText = 'display:flex;flex-direction:column;gap:10px;padding:16px;border-color:var(--border)';
+  div.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div style="font-size:.85rem;font-weight:600;color:var(--muted)">QUESTION ${qCount}</div>
+      <span style="cursor:pointer;color:var(--muted);font-size:.8rem" onclick="document.getElementById('${id}').remove()">✕ Remove</span>
+    </div>
+    <input class="q-text" placeholder="Question text" />
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <input class="q-opt" placeholder="Option A" />
+      <input class="q-opt" placeholder="Option B" />
+      <input class="q-opt" placeholder="Option C" />
+      <input class="q-opt" placeholder="Option D" />
+    </div>
+    <div class="field">
+      <label>Correct answer</label>
+      <select style="background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;color:var(--text);padding:10px 12px;font-family:'Space Grotesk',sans-serif;font-size:.9rem;outline:none">
+        <option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option>
+      </select>
+    </div>
+  `;
+  wrap.appendChild(div);
+}
+
+async function createQuiz() {
+  const title = document.getElementById('new-quiz-title').value.trim();
+  if (!title) return toast('Enter a quiz title', 'error');
+
+  const cards = document.querySelectorAll('#questions-builder .card');
+  if (!cards.length) return toast('Add at least one question', 'error');
+
+  const questions = [];
+  for (const card of cards) {
+    const text    = card.querySelector('.q-text').value.trim();
+    const opts    = [...card.querySelectorAll('.q-opt')].map(i => i.value.trim());
+    const correct = +card.querySelector('select').value;
+    if (!text || opts.some(o => !o)) return toast('Fill in all question fields', 'error');
+    questions.push({ question: text, options: opts, correctIndex: correct, timeLimit: 20 });
+  }
+
+  const res  = await fetch('/api/quiz', { method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token}, body: JSON.stringify({title,questions}) });
+  const data = await res.json();
+  if (!res.ok) return toast(data.message, 'error');
+
+  toast('Quiz created! Code: ' + data.code, 'success');
+  document.getElementById('new-quiz-title').value = '';
+  document.getElementById('questions-builder').innerHTML = '';
+  qCount = 0;
+  addQuestion();
+  await loadMyQuizzes();
+}
+
+async function deleteQuiz(id) {
+  if (!confirm('Delete this quiz?')) return;
+  const res = await fetch('/api/quiz/' + id, { method:'DELETE', headers:{'Authorization':'Bearer '+token} });
+  if (res.ok) { toast('Deleted', 'success'); loadMyQuizzes(); }
+}
+
+// ══════════════════════════════════════════════════════
+//  HOST GAME
+// ══════════════════════════════════════════════════════
+function hostQuiz(code) {
+  if (isHost && currentQuizCode === code) return; // ✅ prevent double click
+  isHost = true;
+  currentQuizCode = code;
+  initSocket();
+
+  if (socket.connected) {
+    socket.emit('host:create', { quizCode: code, hostName: currentUser.name });
+  } else {
+    socket.on('connect', () => {
+      socket.emit('host:create', { quizCode: code, hostName: currentUser.name });
+    });
+  }
+}
+
+function onHostCreated({ quizCode, title }) {
+  document.getElementById('lobby-code').textContent = quizCode;
+  document.getElementById('lobby-players').innerHTML = '<div style="color:var(--muted);font-size:.85rem">Waiting for players...</div>';
+  document.getElementById('lobby-count').textContent = '0 players';
+  document.getElementById('start-btn').disabled = true;
+  showScreen('screen-host-lobby');
+  toast('Room created for "' + title + '"', 'success');
+}
+
+function onPlayerJoined({ players }) {
+  const grid = document.getElementById('lobby-players');
+  grid.innerHTML = players.map(n => `<div class="player-chip">${n}</div>`).join('');
+  document.getElementById('lobby-count').textContent = players.length + ' player' + (players.length !== 1 ? 's' : '');
+  document.getElementById('start-btn').disabled = players.length === 0;
+}
+
+function onPlayerLeft({ players }) { onPlayerJoined({ players }); }
+
+function startQuiz() { socket.emit('host:next', { quizCode: currentQuizCode }); }
+function nextQuestion() { socket.emit('host:next', { quizCode: currentQuizCode }); }
+
+// ══════════════════════════════════════════════════════
+//  QUESTION SCREEN
+// ══════════════════════════════════════════════════════
+const SHAPES = ['▲','●','◆','■'];
+
+function onQuestion({ index, total, question, options, timeLimit }) {
+  questionAnswered = false;
+  clearInterval(timerInterval);
+
+  document.getElementById('q-counter').textContent = `Question ${index+1} of ${total}`;
+  document.getElementById('q-score').textContent = isHost ? '' : `Score: ${myScore}`;
+  document.getElementById('question-text').textContent = question;
+
+  // Answer buttons
+  const grid = document.getElementById('answers-grid');
+  grid.innerHTML = options.map((opt, i) => `
+    <button class="ans-btn" onclick="submitAnswer(${i})">
+      <span class="shape">${SHAPES[i]}</span>${opt}
+    </button>
+  `).join('');
+
+  document.getElementById('host-question-view').style.display   = isHost ? 'block' : 'none';
+  document.getElementById('player-question-view').style.display = isHost ? 'none'  : 'block';
+  document.getElementById('player-waiting').style.display = 'none';
+  document.getElementById('answers-grid').style.display = isHost ? 'none' : 'grid';
+
+  // Timer
+  timerLeft = timeLimit; timerTotal = timeLimit;
+  updateTimer(timerLeft, timerTotal);
+  timerInterval = setInterval(() => {
+    timerLeft--;
+    updateTimer(timerLeft, timerTotal);
+    if (timerLeft <= 0) clearInterval(timerInterval);
+  }, 1000);
+
+  // Progress bar
+  document.getElementById('q-progress').style.width = ((index+1)/total*100) + '%';
+
+  showScreen('screen-question');
+}
+
+function updateTimer(left, total) {
+  document.getElementById('timer-num').textContent = left;
+  const circ = document.getElementById('timer-circle');
+  const pct = left / total;
+  const dashLen = 169.6;
+  circ.style.strokeDashoffset = dashLen * (1 - pct);
+  circ.style.stroke = pct > .5 ? 'var(--accent2)' : pct > .25 ? 'var(--yellow)' : 'var(--red)';
+}
+
+function submitAnswer(index) {
+  if (questionAnswered) return;
+  questionAnswered = true;
+
+  // Dim other buttons
+  document.querySelectorAll('.ans-btn').forEach((btn, i) => {
+    if (i !== index) btn.classList.add('dim');
+    btn.disabled = true;
+  });
+
+  document.getElementById('player-waiting').style.display = 'block';
+  socket.emit('player:answer', { quizCode: currentQuizCode, answerIndex: index, timeLeft: timerLeft });
+}
+
+function onAnswerAck({ isCorrect, score }) {
+  if (isCorrect) myScore += score;
+  document.getElementById('q-score').textContent = `Score: ${myScore}`;
+}
+
+// ══════════════════════════════════════════════════════
+//  REVEAL SCREEN
+// ══════════════════════════════════════════════════════
+function onReveal({ correctIndex, leaderboard }) {
+  clearInterval(timerInterval);
+
+  // Highlight correct/wrong answer buttons
+  document.querySelectorAll('.ans-btn').forEach((btn, i) => {
+    btn.classList.remove('dim');
+    if (i === correctIndex) btn.classList.add('correct');
+    else if (btn.classList.contains('selected') || (!questionAnswered && false)) btn.classList.add('wrong');
+  });
+
+  // Feedback for player
+  const fb = document.getElementById('reveal-feedback');
+  if (isHost) {
+    fb.className = 'result-feedback correct';
+    fb.textContent = `✓ Correct answer: Option ${['A','B','C','D'][correctIndex]}`;
+  } else {
+    const wasCorrect = questionAnswered; // simplified: check via score
+    fb.className = 'result-feedback';
+    fb.textContent = `Your score: ${myScore} pts`;
+  }
+
+  // Leaderboard
+  document.getElementById('reveal-leaderboard').innerHTML = renderLeaderboard(leaderboard);
+
+  // Show next button only for host
+  document.getElementById('next-btn').style.display = isHost ? 'block' : 'none';
+
+  showScreen('screen-reveal');
+}
+
+function renderLeaderboard(lb) {
+  if (!lb.length) return '<div class="empty-state">No scores yet</div>';
+  const medals = ['🥇','🥈','🥉'];
+  return lb.map((p, i) => `
+    <div class="lb-row">
+      <div class="lb-rank ${i===0?'gold':i===1?'silver':i===2?'bronze':''}">${medals[i] || (i+1)}</div>
+      <div class="lb-name">${p.name}</div>
+      <div class="lb-score">${p.score} pts</div>
+    </div>
+  `).join('');
+}
+
+// ══════════════════════════════════════════════════════
+//  GAME OVER
+// ══════════════════════════════════════════════════════
+function onGameEnd({ leaderboard }) {
+  clearInterval(timerInterval);
+
+  // Podium (top 3)
+  const top3 = leaderboard.slice(0,3);
+  const order = [1,0,2]; // 2nd, 1st, 3rd visual order
+  const podium = document.getElementById('podium-wrap');
+  podium.innerHTML = order.filter(i => top3[i]).map(i => `
+    <div class="podium-place p${i+1}">
+      <div class="podium-name">${top3[i].name}</div>
+      <div class="podium-score">${top3[i].score}pts</div>
+      <div class="podium-block">${i===0?'🥇':i===1?'🥈':'🥉'}</div>
+    </div>
+  `).join('');
+
+  document.getElementById('final-leaderboard').innerHTML = renderLeaderboard(leaderboard);
+  showScreen('screen-gameover');
+}
+
+// ══════════════════════════════════════════════════════
+//  KEYBOARD SHORTCUTS
+// ══════════════════════════════════════════════════════
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const active = document.querySelector('.screen.active');
+    if (active.id === 'screen-home') joinGame();
+  }
+});
+</script>
+</body>
+</html>
